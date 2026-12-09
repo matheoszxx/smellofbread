@@ -16,8 +16,41 @@
   const palavra = (grupo, n) => (n === 1 ? grupoPorId[grupo].singular : grupoPorId[grupo].plural);
 
   const ITENS = [];
+  const TEMP = typeof TEMPORADA !== "undefined" ? TEMPORADA : {};
+  const kgBR = (kg) => kg.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+
+  // Produtos montados (tortas, quiches, pão de metro): cada combinação de escolhas vira um item
+  const combinar = (passos) => passos.reduce((acc, p) => acc.flatMap((c) => p.opcoes.map((_, i) => [...c, i])), [[]]);
+  const montarItens = (cat, grupo) => {
+    const m = cat.montar;
+    combinar(m.passos).forEach((idx) => {
+      const esc = Object.fromEntries(m.passos.map((p, k) => [p.id, p.opcoes[idx[k]]]));
+      const opcoes = Object.values(esc);
+      const kg = opcoes.reduce((s, o) => s * (o.kg || 1), 1);
+      const precoKg = opcoes.find((o) => o.precoKg)?.precoKg || 0;
+      const nome = m.titulo.replace(/\{(\w+)\}/g, (_, id) => esc[id].txt || esc[id].nome.toLowerCase());
+      ITENS.push({
+        id: `${cat.id}:${idx.join("-")}`,
+        nome,
+        forma: opcoes.reduce((f, o) => o.forma || f, m.forma),
+        categoria: cat.id,
+        grupo,
+        centavos: Math.round(kg * precoKg * 100),
+        min: 1,
+        inicial: 1,
+        passo: 1,
+        montado: true,
+        estimado: true,
+        kg,
+        precoKg,
+        antecedencia: TEMP.antecedenciaCeia,
+      });
+    });
+  };
+
   CARDAPIO.forEach((cat) => {
     const grupo = cat.grupo || "salgados";
+    if (cat.montar) { montarItens(cat, grupo); return; }
     cat.itens.forEach((it) => {
       const doce = grupo === "doces";
       const min = doce ? CONFIG.minimoDoce : it.especial ? CONFIG.minimoEspecial : it.minimo || CONFIG.minimoPadrao;
@@ -79,7 +112,7 @@
       const itens = sel.filter((i) => i.grupo === g.id);
       return [g.id, { itens, unidades: itens.reduce((s, i) => s + i.q, 0), total: itens.reduce((s, i) => s + i.q * i.centavos, 0) }];
     }));
-    return { sel, unidades, total, entrada, porGrupo, temEspecial: sel.some((i) => i.especial) };
+    return { sel, unidades, total, entrada, porGrupo, temEspecial: sel.some((i) => i.especial), temEstimado: sel.some((i) => i.estimado) };
   };
 
   // Quantas unidades cada peça 3D representa (mantém a bandeja legível)
@@ -95,7 +128,11 @@
   };
   // A antecedência do pedido é a maior entre os itens escolhidos
   const antecedencia = () => totais().sel.reduce((maior, i) => Math.max(maior,
-    i.grupo === "doces" ? CONFIG.antecedenciaDoce : i.especial ? CONFIG.antecedenciaEspecial : CONFIG.antecedenciaPadrao), 0);
+    i.antecedencia != null ? i.antecedencia
+      : i.grupo === "doces" ? CONFIG.antecedenciaDoce : i.especial ? CONFIG.antecedenciaEspecial : CONFIG.antecedenciaPadrao), 0);
+
+  // Encomendas fechadas pela data limite da temporada ou manualmente
+  const encerrado = () => CONFIG.encomendasAbertas === false || (TEMP.encomendasAte && hojeISO() > TEMP.encomendasAte);
   const dataMinima = () => hojeISO(antecedencia());
   const dataBR = (iso) => {
     const [a, m, d] = iso.split("-").map(Number);
@@ -109,7 +146,8 @@
     const grupos = {};
     GRUPOS.forEach((g) => {
       const pg = t.porGrupo[g.id];
-      const unidade = unidadesPorPeca(pg.unidades);
+      // Tortas e afins: uma peça por unidade (até 9 peças na mesa)
+      const unidade = g.porPeca ? Math.max(1, Math.ceil(pg.unidades / 9)) : unidadesPorPeca(pg.unidades);
       grupos[g.id] = {
         unidade,
         itens: pg.itens.map((i) => ({ id: i.id, nome: i.nome, forma: i.forma, q: i.q, pecas: Math.max(1, Math.round(i.q / unidade)) })),
@@ -153,7 +191,9 @@
       avisar(`Item especial: mínimo de ${item.min} un. e ${CONFIG.antecedenciaEspecial} dias de antecedência.`);
     }
     salvar();
-    atualizarItem(id, q > antes);
+    // Itens montados só aparecem na lista quando estão no pedido
+    if (item.montado && (q === 0 || antes === 0)) renderLista();
+    else atualizarItem(id, q > antes);
     atualizarAbas();
     atualizarGrupos();
     atualizarResumoGeral();
@@ -164,10 +204,17 @@
   const REGRAS = {
     salgados: `Mín. <strong>10 un.</strong> por sabor <span class="sep">·</span> <span class="selo">Especial</span> <strong>25 un.</strong> e <strong>2 dias</strong> de antecedência`,
     doces: `Sem quantidade mínima <span class="sep">·</span> <strong>forminha inclusa</strong>`,
+    ceia: `Vendidos <strong>a quilo</strong> <span class="sep">·</span> valor final na <strong>pesagem</strong>`,
   };
   const VAZIO = {
     salgados: ["Monte sua bandeja", "veja os salgados chegando."],
     doces: ["Monte sua bandeja de doces", "veja os doces chegando."],
+    ceia: ["Monte sua ceia", "veja sua mesa ganhando forma."],
+  };
+  const textoRegras = (grupo) => {
+    if (encerrado()) return `<span class="selo-temporada fechado">Encomendas encerradas</span><br>Obrigado! As encomendas desta temporada já foram fechadas.`;
+    const selo = TEMP.selo ? `<span class="selo-temporada">${TEMP.selo}</span><br>` : "";
+    return selo + (REGRAS[grupo] || "");
   };
 
   const renderGrupos = () => {
@@ -187,7 +234,7 @@
       c.textContent = u;
       b.setAttribute("aria-selected", String(b.dataset.grupo === grupoAtual));
     });
-    $("#regras").innerHTML = REGRAS[grupoAtual] || "";
+    $("#regras").innerHTML = textoRegras(grupoAtual);
     const [titulo, resto] = VAZIO[grupoAtual];
     $("#vazio-titulo").textContent = titulo;
     $("#vazio-resto").textContent = resto;
@@ -247,6 +294,11 @@
 
   // ---------- Lista ----------
   const detalheItem = (item, q) => {
+    if (item.estimado) {
+      let h = `≈ ${fmt(item.centavos)} cada · ≈ ${kgBR(item.kg)} kg`;
+      if (q > 1) h += ` · <span class="subtotal">≈ ${fmt(q * item.centavos)}</span>`;
+      return h;
+    }
     let html = `${fmt(item.centavos)} / un.`;
     if (q > 0) html += ` · <span class="subtotal">${fmt(q * item.centavos)}</span>`;
     if (item.especial) html += ` <span class="selo">Especial</span>`;
@@ -270,7 +322,48 @@
       </li>`;
   };
 
+  // ---------- Montador (tortas, quiches, pão de metro) ----------
+  const escolhas = {};   // categoria -> índice escolhido em cada passo
+  const catPorId = Object.fromEntries(CARDAPIO.map((c) => [c.id, c]));
+  const escolhasDe = (cat) => (escolhas[cat.id] ||= cat.montar.passos.map(() => 0));
+  const itemEscolhido = (cat) => porId[`${cat.id}:${escolhasDe(cat).join("-")}`];
+
+  const htmlMontador = (cat) => {
+    const esc = escolhasDe(cat);
+    const passos = cat.montar.passos.map((p, k) => {
+      // Mostra o preço do quilo quando ele muda entre as opções (ex.: tradicional × especial)
+      const precos = new Set(p.opcoes.map((o) => o.precoKg).filter(Boolean));
+      const chips = p.opcoes.map((o, i) => {
+        const sub = o.kg ? `≈ ${kgBR(o.kg)} kg` : precos.size > 1 && o.precoKg ? `${fmt(Math.round(o.precoKg * 100))}/kg` : "";
+        return `<button type="button" class="chip" data-passo="${k}" data-opcao="${i}" aria-pressed="${esc[k] === i}">
+          ${o.nome}${sub ? `<small>${sub}</small>` : ""}</button>`;
+      }).join("");
+      const unico = precos.size === 1 ? ` <em>${fmt(Math.round([...precos][0] * 100))}/kg</em>` : "";
+      return `<div class="montador-passo"><span class="montador-rotulo">${p.nome}${unico}</span><div class="chips">${chips}</div></div>`;
+    }).join("");
+    return `
+      <li class="montador" data-cat="${cat.id}">
+        ${passos}
+        ${cat.montar.nota ? `<p class="montador-nota">${cat.montar.nota}</p>` : ""}
+        <div class="montador-rodape">
+          <div class="montador-valor" aria-live="polite">${htmlValorMontador(cat)}</div>
+          <button type="button" class="botao botao-ouro montador-adicionar">Adicionar ao pedido</button>
+        </div>
+      </li>`;
+  };
+  const htmlValorMontador = (cat) => {
+    const it = itemEscolhido(cat);
+    return `<strong>≈ ${fmt(it.centavos)}</strong><small>≈ ${kgBR(it.kg)} kg × ${fmt(Math.round(it.precoKg * 100))}/kg · valor final na pesagem</small>`;
+  };
+
   const renderLista = () => {
+    const cat = catPorId[abaAtual];
+    if (cat && cat.montar) {
+      // Montador no topo e, abaixo, o que já está no pedido desta categoria
+      const noPedido = estado.ordem.map((id) => porId[id]).filter((i) => i.categoria === cat.id);
+      $("#lista").innerHTML = htmlMontador(cat) + noPedido.map(htmlItem).join("");
+      return;
+    }
     $("#lista").innerHTML = ITENS.filter((i) => i.categoria === abaAtual).map(htmlItem).join("");
   };
 
@@ -303,10 +396,14 @@
     const t = totais();
     const pg = t.porGrupo[grupoAtual];
     $("#bandeja").classList.toggle("cheia", pg.unidades > 0);
-    $("#bandeja-qtd").textContent = `${pg.unidades} ${palavra(grupoAtual, pg.unidades)} · ${pg.itens.length} ${pg.itens.length === 1 ? "sabor" : "sabores"}`;
-    $("#bandeja-legenda").textContent = pg.unidades ? `cada peça ≈ ${unidadesPorPeca(pg.unidades)} un.` : "";
+    const porPeca = grupoPorId[grupoAtual].porPeca;
+    $("#bandeja-qtd").textContent = porPeca
+      ? `${pg.unidades} ${palavra(grupoAtual, pg.unidades)}`
+      : `${pg.unidades} ${palavra(grupoAtual, pg.unidades)} · ${pg.itens.length} ${pg.itens.length === 1 ? "sabor" : "sabores"}`;
+    $("#bandeja-legenda").textContent = pg.unidades && !porPeca ? `cada peça ≈ ${unidadesPorPeca(pg.unidades)} un.` : "";
     $("#barra-qtd").textContent = resumoQtd(t) || "0 itens";
-    $("#barra-total").textContent = fmt(t.total);
+    $("#barra-total").textContent = (t.temEstimado ? "≈ " : "") + fmt(t.total);
+    $("#abrir-pedido").textContent = encerrado() ? "Encomendas encerradas" : "Finalizar pedido";
     atualizarRepetir(t.unidades);
     const barra = $("#barra");
     const mostrar = t.unidades > 0 && !$("#painel").classList.contains("aberto");
@@ -353,11 +450,13 @@
       if (!pg.unidades) return "";
       const titulo = varios ? `<li class="resumo-grupo"><span>${g.nome}</span><span>${fmt(pg.total)}</span></li>` : "";
       return titulo + pg.itens
-        .map((i) => `<li><span><span class="q">${i.q}×</span>${i.nome}</span><strong>${fmt(i.q * i.centavos)}</strong></li>`)
+        .map((i) => `<li><span><span class="q">${i.q}×</span>${i.nome}${i.estimado ? ` <small class="peso">≈ ${kgBR(i.kg * i.q)} kg</small>` : ""}</span><strong>${i.estimado ? "≈ " : ""}${fmt(i.q * i.centavos)}</strong></li>`)
         .join("");
     }).join("");
-    $("#total-final").textContent = fmt(t.total);
+    $("#rotulo-total").textContent = t.temEstimado ? "Total aproximado" : "Total";
+    $("#total-final").textContent = (t.temEstimado ? "≈ " : "") + fmt(t.total);
     $("#entrada").textContent = fmt(t.entrada);
+    $("#nota-estimado").hidden = !t.temEstimado;
     const data = $("#data");
     data.min = dataMinima();
     const dias = antecedencia();
@@ -369,6 +468,7 @@
   let focoAnterior = null;
   const abrirPainel = () => {
     if (totais().unidades === 0) return;
+    if (encerrado()) { avisar("As encomendas desta temporada já foram encerradas."); return; }
     renderPainel();
     focoAnterior = document.activeElement;
     const painel = $("#painel");
@@ -475,7 +575,10 @@
       p: estado.pagamento,
       o: estado.obs.trim(),
       e: CONFIG.entradaPercentual,
-      g: grupos.map((g) => [g.nome, t.porGrupo[g.id].itens.map((i) => [i.nome, i.q, i.centavos])]),
+      // 4º campo = 1 quando o valor é aproximado (vendido a quilo)
+      g: grupos.map((g) => [g.nome, t.porGrupo[g.id].itens.map((i) => i.estimado
+        ? [`${i.nome} (≈ ${kgBR(i.kg)} kg)`, i.q, i.centavos, 1]
+        : [i.nome, i.q, i.centavos])]),
     };
     return new URL(`comanda.html#${base64url(JSON.stringify(dados))}`, location.href).href;
   };
@@ -484,7 +587,8 @@
     const t = totais();
     const grupos = GRUPOS.filter((g) => t.porGrupo[g.id].unidades > 0);
     const codigo = gerarCodigo();
-    const titulo = grupos.length === 1 ? `*Nova encomenda de ${grupos[0].plural}*` : `*Nova encomenda: ${grupos.map((g) => g.plural).join(" e ")}*`;
+    const titulo = TEMP.titulo ? `*${TEMP.titulo}*`
+      : grupos.length === 1 ? `*Nova encomenda de ${grupos[0].plural}*` : `*Nova encomenda: ${grupos.map((g) => g.plural).join(" e ")}*`;
     const linhas = [
       titulo,
       `Pedido #${codigo}`,
@@ -498,14 +602,17 @@
       linhas.push(
         ``,
         `*${g.nome}* (${pg.unidades} un.)`,
-        ...pg.itens.map((i) => `• ${i.q}× ${i.nome} — ${fmt(i.q * i.centavos)}`),
+        ...pg.itens.map((i) => i.estimado
+          ? `• ${i.q}× ${i.nome} (≈ ${kgBR(i.kg * i.q)} kg) — ≈ ${fmt(i.q * i.centavos)}`
+          : `• ${i.q}× ${i.nome} — ${fmt(i.q * i.centavos)}`),
       );
     });
     linhas.push(
       ``,
-      `*Total: ${fmt(t.total)}*`,
+      t.temEstimado ? `*Total aproximado: ≈ ${fmt(t.total)}*` : `*Total: ${fmt(t.total)}*`,
       `*Entrada (${CONFIG.entradaPercentual}%): ${fmt(t.entrada)}*`,
     );
+    if (t.temEstimado) linhas.push(`_Itens vendidos a quilo: o valor final sai na pesagem._`);
     if (estado.obs.trim()) linhas.push(``, `*Observações:* ${estado.obs.trim()}`);
     linhas.push(``, `Comanda para impressão (uso da loja):`, linkComanda(codigo, t, grupos));
     return linhas.join("\n");
@@ -527,12 +634,30 @@
   });
 
   $("#lista").addEventListener("click", (e) => {
+    const montador = e.target.closest(".montador");
+    if (montador) {
+      const cat = catPorId[montador.dataset.cat];
+      const chip = e.target.closest(".chip");
+      if (chip) {
+        const k = +chip.dataset.passo, i = +chip.dataset.opcao;
+        escolhasDe(cat)[k] = i;
+        $$(`.chip[data-passo="${k}"]`, montador).forEach((c) => c.setAttribute("aria-pressed", String(+c.dataset.opcao === i)));
+        $(".montador-valor", montador).innerHTML = htmlValorMontador(cat);
+        destacar(itemEscolhido(cat).id);
+      } else if (e.target.closest(".montador-adicionar")) {
+        const it = itemEscolhido(cat);
+        definirQtd(it.id, (estado.qtd[it.id] || 0) + 1, "mais");
+        avisar(`No pedido: ${it.nome}`);
+      }
+      return;
+    }
     const li = e.target.closest(".item");
     if (!li) return;
     const id = li.dataset.id;
     const q = estado.qtd[id] || 0;
-    if (e.target.closest(".mais")) definirQtd(id, q === 0 ? porId[id].inicial : q + CONFIG.passo, "mais");
-    else if (e.target.closest(".menos")) definirQtd(id, q - CONFIG.passo, "menos");
+    const passo = porId[id].passo || CONFIG.passo;
+    if (e.target.closest(".mais")) definirQtd(id, q === 0 ? porId[id].inicial : q + passo, "mais");
+    else if (e.target.closest(".menos")) definirQtd(id, q - passo, "menos");
   });
   $("#lista").addEventListener("change", (e) => {
     if (!e.target.matches(".qtd input")) return;
@@ -577,6 +702,7 @@
   $("#form").addEventListener("submit", (e) => e.preventDefault());
 
   $("#enviar").addEventListener("click", () => {
+    if (encerrado()) { avisar("As encomendas desta temporada já foram encerradas."); return; }
     if (totais().unidades === 0 || !validar()) return;
     window.open(linkWhatsApp(), "_blank", "noopener");
     try {

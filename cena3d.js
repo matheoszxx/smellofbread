@@ -889,6 +889,243 @@ function criarDoces() {
 }
 
 // ---------------------------------------------------------
+// CEIA: tortas com chantininho, quiches e pão de metro
+// Peças maiores que os salgados: uma peça por unidade do pedido.
+// ---------------------------------------------------------
+function criarMateriaisCeia(tex) {
+  return {
+    chantilly: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.4, bumpMap: tex.massa, bumpScale: 0.25 }),
+    forno: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.45, clearcoat: 0.55, clearcoatRoughness: 0.35, bumpMap: tex.massa, bumpScale: 0.8 }),
+  };
+}
+
+function criarCeia() {
+  const C = {};
+  const juntar = (...g) => mergeGeometries(g.map((x) => x.index ? x.toNonIndexed() : x));
+  const def = (nome, mat, geo, tamanho) => {
+    normalizar(geo, tamanho);
+    C[nome] = { mat, geo, altura: geo.boundingBox.max.y };
+  };
+  const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+
+  // ---------- Tortas ----------
+  const H = 0.42, RT = 0.5;
+  const corpoTorta = (base, meio, topo) => {
+    const g = torno([[0, 0], [RT, 0], [RT + 0.004, 0.2], [RT, H - 0.02], [RT - 0.02, H], [0.2, H + 0.004], [0, H + 0.004]], 120);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z);
+      if (r > RT - 0.03 && y < H - 0.02) {
+        const th = Math.atan2(z, x);
+        const f = 1 + 0.012 * Math.sin(th * 70) + 0.004 * Math.sin(y * 90);   // marcas da espátula no chantininho
+        p.setX(i, x * f); p.setZ(i, z * f);
+      }
+    }
+    g.computeVertexNormals();
+    // Degradê: cor na base subindo até o branco
+    pintar(g, base, meio, 0.03, 0.05, 0.55);
+    const c = g.attributes.color, branco = cor(topo), tmp = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const k = THREE.MathUtils.smoothstep(p.getY(i), H * 0.55, H * 0.98);
+      tmp.setRGB(c.getX(i), c.getY(i), c.getZ(i)).lerp(branco, k);
+      c.setXYZ(i, tmp.r, tmp.g, tmp.b);
+    }
+    return g;
+  };
+  const rosetas = (n, raio, y, corR) => Array.from({ length: n }, (_, k) => {
+    const a = (k / n) * PI * 2;
+    const g = new THREE.ConeGeometry(0.045, 0.07, 8, 1).translate(0, 0.035, 0);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {                                  // estrela do bico de confeitar
+      const th = Math.atan2(p.getZ(i), p.getX(i));
+      const f = 1 + 0.25 * Math.sin(th * 8);
+      p.setX(i, p.getX(i) * f); p.setZ(i, p.getZ(i) * f);
+    }
+    g.computeVertexNormals();
+    return pintar(g.translate(Math.cos(a) * raio, y, Math.sin(a) * raio), corR, corR, 0.02);
+  });
+  const presente = (lado, corCaixa, corFita, x, z, giro) => {
+    const caixa = pintar(new THREE.BoxGeometry(lado, lado * 0.85, lado), corCaixa, corCaixa, 0.02);
+    const fita1 = pintar(new THREE.BoxGeometry(lado * 1.02, lado * 0.87, lado * 0.18), corFita, corFita, 0.01);
+    const fita2 = pintar(new THREE.BoxGeometry(lado * 0.18, lado * 0.87, lado * 1.02), corFita, corFita, 0.01);
+    const laco = pintar(new THREE.TorusGeometry(lado * 0.16, lado * 0.06, 6, 12).scale(1, 0.7, 1).translate(0, lado * 0.5, 0), corFita, corFita, 0.01);
+    return juntar(caixa, fita1, fita2, laco).translate(0, lado * 0.425, 0).rotateY(giro).translate(x, H, z);
+  };
+
+  {
+    const corpo = corpoTorta("#9e0f1d", "#c8202f", "#f8f3ec");
+    const deco = [
+      ...rosetas(14, RT - 0.06, H, "#fbf8f2"),
+      presente(0.15, "#b3141f", "#f4e8cf", -0.06, 0.02, 0.3),
+      presente(0.12, "#1f6b3a", "#e8c46a", 0.12, -0.08, -0.4),
+      presente(0.1, "#f6f0e4", "#b3141f", 0.06, 0.14, 0.8),
+    ];
+    def("tortaVermelha", "chantilly", juntar(corpo, ...deco), 1.3);
+  }
+  {
+    const corpo = corpoTorta("#14532c", "#23804a", "#f8f3ec");
+    const deco = [
+      ...rosetas(14, RT - 0.06, H, "#fbf8f2"),
+      presente(0.15, "#1f6b3a", "#f4e8cf", -0.06, 0.02, 0.3),
+      presente(0.12, "#b3141f", "#e8c46a", 0.12, -0.08, -0.4),
+      presente(0.1, "#f6f0e4", "#1f6b3a", 0.06, 0.14, 0.8),
+    ];
+    def("tortaVerde", "chantilly", juntar(corpo, ...deco), 1.3);
+  }
+  {
+    // Branca com frutas: morangos, uvas verdes e kiwi por cima
+    const corpo = corpoTorta("#efe8dc", "#f4efe6", "#fbf8f2");
+    const frutas = [];
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * PI * 2;
+      const m = torno([[0, 0], [0.03, 0.01], [0.05, 0.04], [0.045, 0.075], [0.025, 0.095], [0, 0.1]], 14);
+      pintar(m, "#9c0f1c", "#d8202e", 0.05);
+      frutas.push(m.rotateZ(0.4).rotateY(-a).translate(Math.cos(a) * 0.36, H, Math.sin(a) * 0.36));
+    }
+    for (let k = 0; k < 12; k++) {
+      const a = rnd() * PI * 2, r = rnd() * 0.2;
+      frutas.push(pintar(new THREE.SphereGeometry(0.038, 12, 10).scale(1, 1.1, 1).translate(Math.cos(a) * r, H + 0.035, Math.sin(a) * r), "#7ea630", "#a8cc4a", 0.04));
+    }
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * PI * 2 + 0.3;
+      const kiwi = new THREE.CylinderGeometry(0.06, 0.06, 0.018, 18).rotateX(0.5).rotateY(a);
+      pintar(kiwi, "#5f8f24", "#8bbf3a", 0.05);
+      frutas.push(kiwi.translate(Math.cos(a) * 0.26, H + 0.03, Math.sin(a) * 0.26));
+    }
+    const bagas = [];
+    for (let k = 0; k < 22; k++) {
+      const a = (k / 22) * PI * 2;
+      bagas.push(pintar(new THREE.SphereGeometry(0.03, 10, 8).translate(Math.cos(a) * (RT + 0.025), 0.03, Math.sin(a) * (RT + 0.025)), k % 3 ? "#b3141f" : "#7ea630", k % 3 ? "#d8202e" : "#a8cc4a", 0.03));
+    }
+    def("tortaBranca", "chantilly", juntar(corpo, ...rosetas(16, RT - 0.04, H, "#fbf8f2"), ...frutas, ...bagas), 1.3);
+  }
+
+  // ---------- Quiches ----------
+  const quiche = (cobertura) => {
+    const casca = torno([[0, 0], [0.5, 0], [0.535, 0.02], [0.55, 0.15], [0.535, 0.175], [0.515, 0.17], [0.505, 0.12]], 120);
+    const p = casca.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), r = Math.hypot(x, z);
+      if (r > 0.45) {
+        const f = 1 + 0.035 * Math.abs(Math.sin(Math.atan2(z, x) * 22));    // borda canelada da forma
+        p.setX(i, x * f); p.setZ(i, z * f);
+      }
+    }
+    casca.computeVertexNormals();
+    pintar(casca, "#a8692a", "#e0aa5a", 0.06);
+
+    // Recheio: disco subdividido, levemente abaulado, virado para cima
+    const recheio = new THREE.RingGeometry(0, 0.508, 96, 14).rotateX(-PI / 2);
+    {
+      const q = recheio.attributes.position;
+      for (let i = 0; i < q.count; i++) {
+        const r = Math.hypot(q.getX(i), q.getZ(i)) / 0.508;
+        q.setY(i, 0.14 + 0.014 * (1 - r * r));
+      }
+      recheio.computeVertexNormals();
+    }
+    pintar(recheio, "#e3b552", "#efd07a", 0.04);
+    const c = recheio.attributes.color, rp = recheio.attributes.position;
+    for (let i = 0; i < rp.count; i++) {                                      // manchas douradas do forno
+      const k = 1 - 0.28 * Math.max(0, Math.sin(rp.getX(i) * 19 + 1) * Math.sin(rp.getZ(i) * 15) - 0.2);
+      c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+    }
+    return juntar(casca, recheio, ...cobertura);
+  };
+  {
+    const tomates = [];
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * PI * 2 + rnd() * 0.4, r = 0.18 + rnd() * 0.22;
+      tomates.push(pintar(new THREE.SphereGeometry(0.055, 14, 8, 0, PI * 2, 0, PI / 2).scale(1, 0.7, 1).translate(Math.cos(a) * r, 0.152, Math.sin(a) * r), "#a8180f", "#d83020", 0.04));
+    }
+    const queijo = [];
+    for (let k = 0; k < 7; k++) {
+      const a = rnd() * PI * 2, r = 0.1 + rnd() * 0.3;
+      queijo.push(pintar(new THREE.SphereGeometry(0.04, 10, 6).scale(1, 0.45, 1).translate(Math.cos(a) * r, 0.157, Math.sin(a) * r), "#f6f1e4", "#ffffff", 0.03));
+    }
+    const alecrim = [];
+    for (let k = 0; k < 2; k++) {
+      const haste = new THREE.CylinderGeometry(0.006, 0.006, 0.42, 5).rotateZ(PI / 2).rotateY(k * 1.2 + 0.4).translate(0, 0.17, 0);
+      alecrim.push(pintar(haste, "#355d25", "#4e7d34", 0.04));
+      for (let f = 0; f < 14; f++) {
+        const t = f / 13 - 0.5, ang = k * 1.2 + 0.4;
+        const folha = new THREE.ConeGeometry(0.008, 0.05, 4).rotateZ(f % 2 ? 0.9 : -0.9).rotateY(ang)
+          .translate(Math.cos(ang) * t * 0.4, 0.175, -Math.sin(ang) * t * 0.4);
+        alecrim.push(pintar(folha, "#2f5a22", "#4f8a36", 0.05));
+      }
+    }
+    def("quiche", "forno", quiche([...tomates, ...queijo, ...alecrim]), 1.35);
+  }
+  {
+    const camaroes = [];
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * PI * 2, r = k % 2 ? 0.32 : 0.16;
+      const cam = new THREE.TorusGeometry(0.045, 0.02, 8, 14, PI * 1.35).rotateX(PI / 2).rotateY(a);
+      pintar(cam, "#d8643a", "#f2a070", 0.05);
+      camaroes.push(cam.translate(Math.cos(a) * r, 0.165, Math.sin(a) * r));
+    }
+    const salsinha = [];
+    for (let k = 0; k < 20; k++) {
+      const a = rnd() * PI * 2, r = rnd() * 0.42;
+      salsinha.push(pintar(new THREE.SphereGeometry(0.012, 6, 4).scale(1, 0.4, 1).translate(Math.cos(a) * r, 0.157, Math.sin(a) * r), "#3f7a2a", "#5a9a38", 0.05));
+    }
+    def("quicheCamarao", "forno", quiche([...camaroes, ...salsinha]), 1.35);
+  }
+
+  // ---------- Pão de metro (trançado, deitado no comprimento) ----------
+  const paoMetro = (gomos) => {
+    const partes = [];
+    for (let k = 0; k < gomos; k++) {
+      const z = (k - (gomos - 1) / 2) * 0.17, lado = k % 2 ? 1 : -1;
+      const gomo = new THREE.SphereGeometry(1, 28, 18);
+      const p = gomo.attributes.position;
+      for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) p.setY(i, p.getY(i) * 0.35);   // base achatada
+      gomo.computeVertexNormals();
+      gomo.scale(0.26, 0.19, 0.17).rotateY(lado * 0.5).translate(lado * 0.07, 0.07, z);
+      pintar(gomo, "#e8c48a", "#a5621f", 0.05, 0.35, 0.95);
+      partes.push(gomo);
+      for (let s = 0; s < 7; s++) {                                       // gergelim
+        const a = rnd() * PI * 2, rr = rnd() * 0.75;
+        const sx = Math.cos(a) * rr * 0.22, sz = Math.sin(a) * rr * 0.14;
+        const sy = 0.07 + 0.19 * Math.sqrt(Math.max(0, 1 - rr * rr)) + 0.004;
+        const sem = new THREE.SphereGeometry(0.011, 6, 4).scale(1.6, 0.5, 0.9).rotateY(rnd() * PI);
+        partes.push(pintar(sem.translate(lado * 0.07 + sx, sy, z + sz), "#f2e2bd", "#fbf1d8", 0.03));
+      }
+    }
+    // Enfeites como na foto do cardápio: uvas, morangos e folhas nas pontas
+    [-1, 1].forEach((ponta) => {
+      const z0 = ponta * ((gomos - 1) / 2 * 0.17 + 0.2);
+      for (let u = 0; u < 7; u++) {
+        partes.push(pintar(new THREE.SphereGeometry(0.035, 10, 8).translate((rnd() - 0.5) * 0.12, 0.04 + rnd() * 0.06, z0 + (rnd() - 0.5) * 0.1), "#1c1430", "#3a2b55", 0.04));
+      }
+      for (let f = 0; f < 4; f++) {
+        const folha = new THREE.SphereGeometry(0.09, 10, 6).scale(1, 0.12, 0.6).rotateY(f * 0.9).translate((rnd() - 0.5) * 0.2, 0.01, z0 + (rnd() - 0.5) * 0.12);
+        partes.push(pintar(folha, "#4f8f2c", "#7ab648", 0.06));
+      }
+    });
+    return juntar(...partes);
+  };
+  def("paoMetroMedio", "forno", paoMetro(7), 1.6);
+  def("paoMetroGrande", "forno", paoMetro(12), 2.5);
+
+  return C;
+}
+
+// Ceia: peças grandes em fileiras (pães de metro deitados no comprimento)
+function layoutMesa(N, R) {
+  const linhas = N <= 3 ? 1 : N <= 6 ? 2 : 3;
+  const porLinha = Math.ceil(N / linhas);
+  const dx = 1.95, dz = linhas === 1 ? 0 : (2 * R * 0.78) / linhas;
+  const escala = Math.min(1, (2 * R * 0.86) / (porLinha * dx), linhas > 1 ? dz / 2.65 : 1);
+  const pontos = [];
+  for (let l = 0; l < linhas; l++) {
+    const n = Math.min(porLinha, N - l * porLinha);
+    for (let i = 0; i < n; i++) pontos.push(new THREE.Vector3((i - (n - 1) / 2) * dx * escala, 0, (l - (linhas - 1) / 2) * dz));
+  }
+  return { pontos, escala };
+}
+
+// ---------------------------------------------------------
 // BANDEJAS 3D: uma para salgados (tábua de madeira) e outra para
 // doces (prato de mármore com borda dourada). Só uma aparece por vez.
 // Vazia: vitrine com itens flutuando. Com pedido: uma peça por porção.
@@ -1032,7 +1269,8 @@ function criarMesa(cfg) {
           pos: alvo.clone().add(new THREE.Vector3(0, semAnimacao ? 0 : 2.6 + h * 1.2, 0)),
           vy: 0, escala: semAnimacao ? 1 : 0.001, alvoEscala: 1,
           atraso: semAnimacao ? 0 : atrasoBase + Math.min(novas, 30) * 0.035,
-          giro: h * PI * 2, inclinacao: (h - 0.5) * inclinacaoMax, rodando: (h - 0.5) * 6,
+          giro: cfg.giroFixo != null ? cfg.giroFixo + (h - 0.5) * 0.25 : h * PI * 2,
+          inclinacao: (h - 0.5) * inclinacaoMax, rodando: cfg.giroFixo != null ? 0 : (h - 0.5) * 6,
           caindo: !semAnimacao, saindo: false, alvo: alvo.clone(),
         };
         novas++;
@@ -1119,7 +1357,7 @@ function criarMesa(cfg) {
   };
 }
 
-function cenaBandeja(canvas, container, formas, mats, tex, doces, matsDoces, texDoces) {
+function cenaBandeja(canvas, container, formas, mats, tex, doces, matsDoces, texDoces, ceia, matsCeia) {
   const renderer = criarRenderizador(canvas, true);
   const cena = new THREE.Scene();
   cena.environment = ambiente(renderer);
@@ -1179,6 +1417,18 @@ function cenaBandeja(canvas, container, formas, mats, tex, doces, matsDoces, tex
     prato.add(disco, borda, pe);
   }
 
+  // ---------- Tábua da ceia: madeira com aro dourado ----------
+  const tabuaCeia = new THREE.Group();
+  {
+    const madeiraCeia = tabua.clone();
+    const aro = new THREE.Mesh(
+      new THREE.TorusGeometry(R + 0.01, 0.05, 12, 160).rotateX(PI / 2),
+      new THREE.MeshStandardMaterial({ color: "#d6a84e", metalness: 1, roughness: 0.28 })
+    );
+    aro.castShadow = true;
+    tabuaCeia.add(madeiraCeia, aro);
+  }
+
   const mesas = {
     salgados: criarMesa({
       R, formas, mats, escalaPeca: 1.6, layout: layoutEspiral, inclinacaoMax: 0.25,
@@ -1197,11 +1447,20 @@ function cenaBandeja(canvas, container, formas, mats, tex, doces, matsDoces, tex
         externo: ["bichoDePe", "camafeu", "trufaMaracuja", "ferrero", "uvaCoberta", "ninhoNutella"],
       },
     }),
+    ceia: criarMesa({
+      R, formas: ceia, mats: matsCeia, escalaPeca: 1, layout: layoutMesa, inclinacaoMax: 0, giroFixo: 0,
+      base: tabuaCeia, texBrilho: tex.brilho, corParticula: "#ffe0a8", escalaVitrine: 0.9,
+      alturasVitrine: { interno: 1.15, externo: [0.45, 0.8] },
+      vitrineItens: {
+        interno: ["tortaBranca", "quiche"],
+        externo: ["tortaVermelha", "paoMetroMedio", "quicheCamarao", "tortaVerde"],
+      },
+    }),
   };
   Object.values(mesas).forEach((m) => cena.add(m.raiz));
 
   let grupoAtivo = "salgados";
-  const mostra = { salgados: 1, doces: 0 };
+  const mostra = Object.fromEntries(Object.keys(mesas).map((g) => [g, g === "salgados" ? 1 : 0]));
   let destaque = null;
 
   // ---------- Ponteiro: girar e identificar peças ----------
@@ -1220,7 +1479,7 @@ function cenaBandeja(canvas, container, formas, mats, tex, doces, matsDoces, tex
     const p = mesa.pecas.get(hit.object.userData.indice[hit.instanceId]);
     const info = p && mesa.itensInfo[p.id];
     if (!info) { dica.hidden = true; return null; }
-    dica.innerHTML = `${info.nome}<small>${info.q} unidades</small>`;
+    dica.innerHTML = `${info.nome}<small>${info.q} ${info.q === 1 ? "unidade" : "unidades"}</small>`;
     dica.style.left = `${e.clientX - r.left}px`;
     dica.style.top = `${e.clientY - r.top}px`;
     dica.hidden = false;
@@ -1357,5 +1616,7 @@ if (!temWebGL()) {
   const texDoces = criarTexturasDoces();
   const matsDoces = criarMateriaisDoces(tex, texDoces);
   const doces = criarDoces();
-  cenaBandeja(document.getElementById("cena-bandeja"), document.getElementById("bandeja"), formas, mats, tex, doces, matsDoces, texDoces);
+  const ceia = criarCeia();
+  const matsCeia = { ...mats, ...criarMateriaisCeia(tex) };
+  cenaBandeja(document.getElementById("cena-bandeja"), document.getElementById("bandeja"), formas, mats, tex, doces, matsDoces, texDoces, ceia, matsCeia);
 }

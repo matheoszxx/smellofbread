@@ -159,16 +159,17 @@
       );
       corte();
 
-      let total = 0;
+      let total = 0, aprox = false;
       pedido.g.forEach(([nomeGrupo, itens]) => {
         if (!Array.isArray(itens)) return;
         const unidades = itens.reduce((s, i) => s + (+i[1] || 0), 0);
         papel.append(el("div", "grupo", `${nomeGrupo} (${unidades} un.)`));
-        itens.forEach(([nome, q, centavos]) => {
+        itens.forEach(([nome, q, centavos, estimado]) => {
           const linha = (+q || 0) * (+centavos || 0);
           total += linha;
+          if (estimado) aprox = true;
           const li = el("div", "item");
-          li.append(el("span", "q", `${q}×`), el("span", null, nome), el("span", "v", fmt(linha)));
+          li.append(el("span", "q", `${q}×`), el("span", null, nome), el("span", "v", (estimado ? "≈ " : "") + fmt(linha)));
           papel.append(li);
         });
       });
@@ -181,10 +182,12 @@
         return d;
       };
       papel.append(
-        linhaTotal("TOTAL", total, true),
+        linhaTotal(aprox ? "TOTAL ≈" : "TOTAL", total, true),
         linhaTotal(`Entrada (${+pedido.e || 50}%)`, entrada),
         linhaTotal("Restante na retirada", total - entrada),
       );
+
+      if (aprox) papel.append(el("div", "feito", "Itens a quilo: valor final na pesagem"));
 
       if (pedido.o) {
         corte();
